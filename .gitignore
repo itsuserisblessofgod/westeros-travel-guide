@@ -6,3 +6,11 @@ venv/
 .idea/
 .vscode/
 .DS_Store
+
+# Terraform state and provider cache stay local. Commit .terraform.lock.hcl.
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfvars
+*.tfplan
+crash.log
