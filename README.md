@@ -2,7 +2,7 @@
 
 A tiny HTTP service that returns a fast fact about iconic places in the Seven Kingdoms
 (King's Landing, Winterfell, The Wall and more). Locations are a hardcoded dictionary,
-so there is no database. Built with Python 3 and only the standard library.
+so there is no database. Built with Python 3, its standard HTTP server, and the Prometheus client library.
 
 ## What it does
 
@@ -17,7 +17,7 @@ Example: `curl localhost:8080/locations/the-wall`
 
 ## How to run
 
-Requires Python 3.8+. No dependencies to install.
+Requires Python 3.9+. Install dependencies with `python -m pip install -r requirements.txt` before running or testing.
 
 ```bash
 ./scripts/run.sh
@@ -135,3 +135,75 @@ Wait for `Synced` and `Healthy`, and confirm that the image has the previous SHA
 A `kubectl rollout undo` would be overwritten by self-healing while Git still
 specifies the newer image. Reverting in Git preserves the deployment and rollback
 history.
+
+
+## Monitoring (M6, parts 1Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎС™3)
+
+Install the Python dependency before running the app or tests locally:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+Start the local stack (Docker Desktop must be running):
+
+```bash
+docker compose -f monitoring/compose.yaml up -d --build
+```
+
+- App metrics: http://localhost:8080/metrics
+- Prometheus target health: http://localhost:9090/targets (the `app` job should be UP).
+- Grafana: http://localhost:3000/d/westeros-red (no login on this local-only stack).
+
+The dashboard in `dashboards/westeros.json` has four panels: requests per second by
+route, the fraction of responses that are 5xx errors, p95 request duration in
+seconds, and whether Prometheus can scrape the app. A counter records requests;
+a histogram records durations in buckets, allowing p95 to be calculated across
+instances. Location URLs share `/locations/<slug>` and unknown routes share
+`unmatched`, so arbitrary URLs cannot create unlimited time series. Each GET
+request also produces one JSON log line on stdout.
+
+Generate traffic in PowerShell:
+
+```powershell
+1..300 | ForEach-Object { curl.exe -s http://localhost:8080/healthz > $null }
+1..30 | ForEach-Object { curl.exe -s http://localhost:8080/nope > $null }
+```
+
+Grafana provisions the dashboard from the JSON file. To verify it survives a
+fresh container:
+
+```bash
+docker compose -f monitoring/compose.yaml up -d --force-recreate grafana
+```
+
+Stop this stack when finished:
+
+```bash
+docker compose -f monitoring/compose.yaml down
+```
+
+### Kubernetes discovery and the final M6 check
+
+The Deployment's `spec.template.metadata.annotations` tells Prometheus to scrape
+`/metrics` on port `8080`. These annotations belong on the Pod template because
+Prometheus discovers Pods. All annotation values are strings, including the port.
+
+Validate the manifests against the local cluster without deploying changes:
+
+```bash
+kubectl apply --dry-run=server -f k8s/
+```
+
+The `M6` workflow in `.github/workflows/m6.yml` runs on pull requests. It builds
+the PR image, runs it on an isolated Docker network, checks metrics and the
+exported dashboard, verifies scraping, and validates Terraform. After committing
+and pushing, open a PR to `main` and inspect **M6 / M6 checks в†’ Mark**. The final
+expected result is `SCORE: 100/100`; do not assume that score until the job reports
+it. The marker reads committed files, so local edits alone do not count.
+
+The Kubernetes Deployment still pins the previous M5 image. Adding annotations
+does not add metrics to that older image. Once CI publishes the new metrics image
+after merging, update its pinned full-SHA tag in a separate image-bump commit/PR
+if you want the Argo CD-managed cluster to serve the new `/metrics` endpoint.
+The M6 PR check builds its own image and does not need that image bump.
